@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f2f4f7;--panel:#fff;--ink:#17202e;--mute:#5d6878;--line:#dde2ea;--accent:#0e6b67;--accent-ink:#fff;
+--soft:#e4f1ef;--warn:#9a5b00;--warn-bg:#fdf1db;--bad:#a33a2a;--bad-bg:#fbe7e3;--ok:#1d6b3a;--ok-bg:#e1f3e7}
+@media (prefers-color-scheme:dark){:root{--bg:#10151d;--panel:#18202b;--ink:#e8edf4;--mute:#97a3b4;--line:#2a3544;
+--accent:#4cc2ba;--accent-ink:#06201e;--soft:#16302e;--warn:#f0b866;--warn-bg:#3a2d14;--bad:#f09a8c;--bad-bg:#3b1d19;--ok:#7fd69b;--ok-bg:#163423}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.01em}
+header .sp{flex:1}
+.switch{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.layout{display:grid;grid-template-columns:320px 1fr;gap:20px;padding:20px 24px;max-width:1400px;margin:0 auto}
+@media (max-width:900px){.layout{grid-template-columns:1fr;padding:12px}}
+aside{display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.panel h2{font-size:15px;margin:0 0 12px;font-weight:600}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+input[type=text],input[type=number],input[type=file],input[type=url],select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.checks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px}
+.checks label{display:flex;align-items:center;gap:6px;margin:0;color:var(--ink)}
+.btn{border:1px solid var(--line);background:var(--panel);padding:7px 12px;border-radius:6px;cursor:pointer;font-weight:500}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.small{padding:4px 9px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:wait}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chip{background:var(--soft);color:var(--accent);padding:1px 8px;border-radius:99px;font-size:12px}
+.muted{color:var(--mute);font-size:13px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:9px 14px;cursor:pointer;color:var(--mute);font-weight:500}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--accent)}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.bar .sp{flex:1}
+.portals{display:flex;gap:8px;flex-wrap:wrap}
+.job{display:grid;grid-template-columns:24px 1fr auto;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line);align-items:start}
+.job:last-child{border-bottom:0}
+.job .t{font-weight:600}
+.job .meta{color:var(--mute);font-size:13px;display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:2px}
+.job .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.score{display:inline-flex;align-items:center;gap:6px}
+.score i{display:block;width:46px;height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+.score i b{display:block;height:100%;background:var(--accent)}
+.badge{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--soft);color:var(--accent);font-weight:500}
+.badge.manual_applied,.badge.submitted{background:var(--ok-bg);color:var(--ok)}
+.badge.needs_review,.badge.manual_required,.badge.dry_run{background:var(--warn-bg);color:var(--warn)}
+.badge.error{background:var(--bad-bg);color:var(--bad)}
+.note{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:13px;margin-bottom:12px}
+.empty{padding:40px 10px;text-align:center;color:var(--mute)}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:500;color:var(--mute);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+a{color:var(--accent)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:90vw;z-index:9}
+details summary{cursor:pointer;font-weight:600;font-size:15px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Job Agent</h1>
+  <span class="sp"></span>
+  <label class="switch" style="margin:0"><input type="checkbox" id="dry" checked> Preview only when auto-applying (nothing is sent)</label>
+</header>
+<div class="layout">
+<aside>
+  <section class="panel" id="resumePanel">
+    <h2>Resume</h2>
+    <select id="resumeSel" aria-label="Choose resume"></select>
+    <div class="chips" id="skills"></div>
+    <details style="margin-top:14px" id="uploadBox">
+      <summary>Upload a resume</summary>
+      <label for="rfile">PDF or DOCX</label><input type="file" id="rfile" accept=".pdf,.docx,.txt">
+      <label for="rname">Full name</label><input type="text" id="rname">
+      <div class="row2">
+        <div><label for="remail">Email</label><input type="text" id="remail" placeholder="from resume"></div>
+        <div><label for="rphone">Phone</label><input type="text" id="rphone" placeholder="from resume"></div>
+      </div>
+      <p><button class="btn primary" id="upBtn">Upload resume</button></p>
+    </details>
+  </section>
+  <section class="panel">
+    <h2>Find jobs</h2>
+    <label for="q">Job title</label><input type="text" id="q" placeholder="Detected from your resume">
+    <label for="loc">Location</label><input type="text" id="loc" placeholder="e.g. New Delhi, or Remote">
+    <div class="row2">
+      <div><label for="days">Posted within (days)</label><input type="number" id="days" value="7" min="1"></div>
+      <div><label for="sal">Minimum pay (per year)</label><input type="number" id="sal" min="0" step="10000"></div>
+    </div>
+    <label for="minscore">Minimum match (0–100)</label><input type="number" id="minscore" value="20" min="0" max="100">
+    <label>Sources</label>
+    <div class="checks" id="sources">
+      <label><input type="checkbox" value="jsearch" checked> LinkedIn, Indeed, Naukri (JSearch)</label>
+      <label><input type="checkbox" value="adzuna" checked> Adzuna</label>
+      <label><input type="checkbox" value="remotive" checked> Remotive</label>
+      <label><input type="checkbox" value="ats" checked> Company boards</label>
+    </div>
+    <p><button class="btn primary" id="searchBtn" style="width:100%">Search jobs</button></p>
+    <div id="notes"></div>
+  </section>
+</aside>
+<main class="panel">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="jobs" aria-selected="true">Jobs</button>
+    <button role="tab" data-tab="applied" aria-selected="false">Applied</button>
+    <button role="tab" data-tab="history" aria-selected="false">History</button>
+  </div>
+  <div id="view"></div>
+</main>
+</div>
+<div id="toast" role="status"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+const state = {rid: Number(localStorage.rid) || null, tab: "jobs", jobs: [], sel: new Set(), portals: null, lastApply: null, srcFilter: ""};
+
+function toast(msg, ms = 3500) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { let m = r.statusText; try { const j = await r.json(); m = j.detail ?? m; } catch {} throw new Error(typeof m === "string" ? m : JSON.stringify(m)); }
+  return r.json();
+}
+const post = (p, body) => api(p, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+const money = n => n == null ? "" : Math.round(n).toLocaleString("en-IN");
+const pay = j => j.salary_min || j.salary_max ? `${money(j.salary_min)}${j.salary_max && j.salary_max !== j.salary_min ? " – " + money(j.salary_max) : ""}` : "Pay not listed";
+function ago(iso) {
+  if (!iso) return "Date unknown";
+  const d = (Date.now() - new Date(iso)) / 864e5;
+  return isNaN(d) ? "Date unknown" : d < 1 ? "Today" : d < 2 ? "Yesterday" : Math.floor(d) + " days ago";
+}
+const EVENTS = {found: "Found", manual_applied: "Marked applied by hand", manual_unmarked: "Unmarked", auto_submitted: "Auto-applied",
+  auto_needs_review: "Auto-applied, needs a check", auto_manual_required: "Needs manual apply", auto_dry_run: "Preview (dry run)", auto_error: "Auto-apply failed"};
+const STATUS = {submitted: "Submitted", manual_applied: "Applied by hand", needs_review: "Needs a check", manual_required: "Apply by hand", dry_run: "Preview only", error: "Failed"};
+
+/* ---------- resumes ---------- */
+async function loadResumes() {
+  const list = await api("/resumes");
+  const sel = $("#resumeSel");
+  sel.innerHTML = list.length ? list.map(r => `<option value="${r.id}">${esc(r.name)} (resume ${r.id})</option>`).join("") : `<option value="">No resume yet</option>`;
+  if (!list.find(r => r.id === state.rid)) state.rid = list.length ? list[list.length - 1].id : null;
+  if (state.rid) sel.value = state.rid;
+  localStorage.rid = state.rid || "";
+  const cur = list.find(r => r.id === state.rid);
+  $("#skills").innerHTML = cur ? (cur.skills.length ? cur.skills.map(s => `<span class="chip">${esc(s)}</span>`).join("") : `<span class="muted">No skills detected in this resume.</span>`) : "";
+  $("#q").placeholder = cur && cur.titles[0] ? cur.titles[0] : "Detected from your resume";
+  $("#uploadBox").open = !list.length;
+  render();
+}
+$("#resumeSel").onchange = e => { state.rid = Number(e.target.value) || null; localStorage.rid = state.rid || ""; state.sel.clear(); loadResumes(); };
+$("#upBtn").onclick = async () => {
+  const f = $("#rfile").files[0], name = $("#rname").value.trim();
+  if (!f || !name) return toast("Choose a file and enter your full name.");
+  const fd = new FormData(); fd.append("file", f); fd.append("name", name);
+  if ($("#remail").value) fd.append("email", $("#remail").value);
+  if ($("#rphone").value) fd.append("phone", $("#rphone").value);
+  $("#upBtn").disabled = true;
+  try { const r = await api("/resume", {method: "POST", body: fd}); state.rid = r.resume_id; toast(`Resume uploaded: ${r.skills.length} skills detected.`); await loadResumes(); }
+  catch (e) { toast("Upload failed: " + e.message); } finally { $("#upBtn").disabled = false; }
+};
+
+/* ---------- search ---------- */
+$("#searchBtn").onclick = async () => {
+  if (!state.rid) return toast("Upload a resume first.");
+  const sources = [...document.querySelectorAll("#sources input:checked")].map(i => i.value);
+  if (!sources.length) return toast("Pick at least one source.");
+  const body = {resume_id: state.rid, sources, days_old: Number($("#days").value) || null, min_score: Number($("#minscore").value) || 0};
+  if ($("#q").value.trim()) body.query = $("#q").value.trim();
+  if ($("#loc").value.trim()) body.location = $("#loc").value.trim();
+  if ($("#sal").value) body.min_salary = Number($("#sal").value);
+  const b = $("#searchBtn"); b.disabled = true; b.textContent = "Searching…";
+  try {
+    const r = await post("/search", body);
+    state.portals = r.portal_links;
+    $("#notes").innerHTML = (r.errors.length ? `<div class="note">${r.errors.map(esc).join("<br>")}</div>` : "") +
+      `<p class="muted">${r.count} new or updated for “${esc(r.query)}”. ${r.hidden_already_applied} already applied, hidden.</p>`;
+    state.tab = "jobs"; setTabs(); await loadJobs();
+    toast(`Found ${r.count} jobs.`);
+  } catch (e) { toast("Search failed: " + e.message); } finally { b.disabled = false; b.textContent = "Search jobs"; }
+};
+
+/* ---------- views ---------- */
+function setTabs() { document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === state.tab)); }
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; setTabs(); render(); });
+async function loadJobs() { state.jobs = state.rid ? await api(`/jobs?resume_id=${state.rid}`) : []; state.sel = new Set([...state.sel].filter(id => state.jobs.some(j => j.id === id))); render(); }
+function render() { ({jobs: viewJobs, applied: viewApplied, history: viewHistory})[state.tab](); }
+
+function portalButtons() {
+  if (!state.portals) return "";
+  const names = {linkedin: "LinkedIn", indeed: "Indeed", naukri: "Naukri", foundit: "Foundit"};
+  return `<div class="portals">${Object.entries(state.portals).map(([k, u]) => `<a class="btn small" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(u))}">Search ${names[k]}</a>`).join("")}</div>`;
+}
+async function viewJobs() {
+  if (!state.rid) { $("#view").innerHTML = `<div class="empty">Upload a resume to start.</div>`; return; }
+  const sources = [...new Set(state.jobs.map(j => j.source))].sort();
+  const list = state.jobs.filter(j => !state.srcFilter || j.source === state.srcFilter);
+  const n = state.sel.size;
+  $("#view").innerHTML = `
+    ${state.portals ? `<div class="bar"><span class="muted">Same search on the portals:</span>${portalButtons()}</div>` : ""}
+    <div class="bar">
+      <label class="switch" style="margin:0"><input type="checkbox" id="all" ${n && n === list.length ? "checked" : ""}> Select all</label>
+      <select id="srcF" style="width:auto" aria-label="Filter by source"><option value="">All sources</option>${sources.map(s => `<option ${s === state.srcFilter ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <span class="sp"></span>
+      <span class="muted">${list.length} jobs</span>
+      <button class="btn small" id="bulkManual" ${n ? "" : "disabled"}>Mark ${n || ""} as applied</button>
+      <button class="btn small primary" id="bulkAuto" ${n ? "" : "disabled"}>Auto-apply ${n || ""}</button>
+    </div>
+    ${applyResultHtml()}
+    ${list.length ? list.map(jobRow).join("") : `<div class="empty">No jobs to show. Run a search, or change the filters.<br>Jobs you have applied to are in the Applied tab.</div>`}`;
+  $("#all").onchange = e => { list.forEach(j => e.target.checked ? state.sel.add(j.id) : state.sel.delete(j.id)); viewJobs(); };
+  $("#srcF").onchange = e => { state.srcFilter = e.target.value; viewJobs(); };
+  $("#bulkManual").onclick = () => markManual([...state.sel]);
+  $("#bulkAuto").onclick = () => autoApply([...state.sel]);
+  document.querySelectorAll("[data-sel]").forEach(c => c.onchange = () => { c.checked ? state.sel.add(c.dataset.sel) : state.sel.delete(c.dataset.sel); viewJobs(); });
+  document.querySelectorAll("[data-manual]").forEach(b => b.onclick = () => markManual([b.dataset.manual]));
+  document.querySelectorAll("[data-auto]").forEach(b => b.onclick = () => autoApply([b.dataset.auto]));
+}
+function jobRow(j) {
+  const s = Math.round(j.score || 0);
+  return `<div class="job">
+    <input type="checkbox" data-sel="${esc(j.id)}" ${state.sel.has(j.id) ? "checked" : ""} aria-label="Select ${esc(j.title)}">
+    <div><div class="t">${esc(j.title)}</div>
+      <div class="meta"><span>${esc(j.company || "Company not listed")}</span><span>${esc(j.location || "Location not listed")}</span><span>${esc(pay(j))}</span><span>${esc(ago(j.posted))}</span>
+      <span class="badge">${esc(j.source)}</span><span class="score" title="Match with your resume"><i><b style="width:${s}%"></b></i>${s}</span></div></div>
+    <div class="acts"><a class="btn small" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(j.url))}">Open job</a>
+      <button class="btn small" data-manual="${esc(j.id)}">I applied</button>
+      <button class="btn small primary" data-auto="${esc(j.id)}">Auto-apply</button></div></div>`;
+}
+function applyResultHtml() {
+  const r = state.lastApply; if (!r) return "";
+  if (!r.results.length) return `<div class="note">Nothing to apply to: the selected jobs were already applied to.</div>`;
+  return `<div class="panel" style="background:var(--bg);margin-bottom:12px"><strong>${r.dry ? "Preview" : "Auto-apply"} result</strong>
+    <table><tbody>${r.results.map(x => `<tr><td>${esc(x.title)}<div class="muted">${esc(x.company || "")}</div></td><td><span class="badge ${esc(x.status)}">${esc(STATUS[x.status] || x.status)}</span></td>
+    <td class="muted">${esc(x.detail)} ${x.status === "manual_required" ? `<a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(x.url))}">Open job</a>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+async function markManual(ids) {
+  if (!ids.length) return;
+  try { await post("/applications/manual", {resume_id: state.rid, job_ids: ids}); ids.forEach(i => state.sel.delete(i)); toast(`Marked ${ids.length} as applied.`); await loadJobs(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function autoApply(ids) {
+  if (!ids.length) return;
+  const dry = $("#dry").checked;
+  if (!dry && !confirm(`Submit applications to ${ids.length} job(s) now? This sends your resume and contact details.`)) return;
+  try { const r = await post("/apply", {resume_id: state.rid, job_ids: ids, min_score: 0, dry_run: dry}); state.lastApply = {...r, dry};
+    toast(`${r.processed} processed${dry ? " (preview)" : ""}.`); await loadJobs(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+
+async function viewApplied() {
+  if (!state.rid) { $("#view").innerHTML = `<div class="empty">Upload a resume to start.</div>`; return; }
+  $("#view").innerHTML = `<p class="muted">Loading…</p>`;
+  const rows = (await api(`/applications?resume_id=${state.rid}`)).filter(a => a.status !== "dry_run");
+  $("#view").innerHTML = `
+    <details style="margin-bottom:14px"><summary>Log a job you applied to elsewhere</summary>
+      <div class="row2"><div><label for="mt">Job title</label><input type="text" id="mt"></div><div><label for="mc">Company</label><input type="text" id="mc"></div></div>
+      <label for="mu">Link to the job</label><input type="url" id="mu" placeholder="https://">
+      <p><button class="btn primary small" id="mAdd">Save as applied</button></p></details>
+    ${rows.length ? `<table><thead><tr><th>Job</th><th>Status</th><th>How</th><th>Date</th><th></th></tr></thead><tbody>${rows.map(a => `<tr>
+      <td><a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(a.url))}">${esc(a.title)}</a><div class="muted">${esc(a.company || "")} · ${esc(a.source)}</div>${a.detail ? `<div class="muted">${esc(a.detail)}</div>` : ""}</td>
+      <td><span class="badge ${esc(a.status)}">${esc(STATUS[a.status] || a.status)}</span></td><td>${a.method === "manual" ? "By hand" : "Auto"}</td>
+      <td class="muted">${esc((a.applied_at || "").slice(0, 10))}</td>
+      <td>${a.status === "manual_applied" ? `<button class="btn small" data-undo="${esc(a.job_id)}">Undo</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty">Nothing here yet. Jobs you apply to, by hand or automatically, are listed here and hidden from search.</div>`}`;
+  $("#mAdd").onclick = async () => {
+    const title = $("#mt").value.trim(), url = $("#mu").value.trim();
+    if (!title || !/^https?:\/\//i.test(url)) return toast("Enter a job title and a link starting with http.");
+    try { await post("/applications/manual", {resume_id: state.rid, title, company: $("#mc").value.trim() || null, url}); toast("Saved."); viewApplied(); }
+    catch (e) { toast("Failed: " + e.message); }
+  };
+  document.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+    try { await api(`/applications/manual/${encodeURIComponent(b.dataset.undo)}?resume_id=${state.rid}`, {method: "DELETE"}); toast("Unmarked. The job can appear in searches again."); await loadJobs(); viewApplied(); }
+    catch (e) { toast("Failed: " + e.message); }
+  });
+}
+
+async function viewHistory() {
+  if (!state.rid) { $("#view").innerHTML = `<div class="empty">Upload a resume to start.</div>`; return; }
+  $("#view").innerHTML = `<p class="muted">Loading…</p>`;
+  const rows = await api(`/history?resume_id=${state.rid}&limit=300`);
+  $("#view").innerHTML = rows.length ? `<table><thead><tr><th>When (UTC)</th><th>Event</th><th>Job</th></tr></thead><tbody>${rows.map(h => `<tr>
+    <td class="muted" style="white-space:nowrap">${esc(h.at)}</td><td>${esc(EVENTS[h.event] || h.event)}${h.detail ? `<div class="muted">${esc(h.detail)}</div>` : ""}</td>
+    <td>${h.url ? `<a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(h.url))}">${esc(h.title || h.job_id)}</a>` : esc(h.title || h.job_id)}<div class="muted">${esc(h.company || "")} ${h.source ? "· " + esc(h.source) : ""}</div></td></tr>`).join("")}</tbody></table>`
+    : `<div class="empty">No activity yet. Every search result, application and manual mark is recorded here.</div>`;
+}
+
+loadResumes().then(loadJobs).catch(e => toast("Could not reach the API: " + e.message));
+</script>
+</body>
+</html>
