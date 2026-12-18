@@ -1,2 +1,5 @@
 .env
 job-agent-env/
+agent.db
+app/__pycache__/
+app/sources/__pycache__/

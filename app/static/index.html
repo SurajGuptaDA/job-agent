@@ -63,13 +63,21 @@ td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 a{color:var(--accent)}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:90vw;z-index:9}
 details summary{cursor:pointer;font-weight:600;font-size:15px}
+.badge.emailed{background:var(--ok-bg);color:var(--ok)}
+.badge.rejected{background:var(--bad-bg);color:var(--bad)}
+button.chip{border:0;cursor:pointer;font:inherit;font-size:12px}
+button.chip:hover{outline:1px solid var(--accent)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(640px,94vw);padding:20px}
+dialog::backdrop{background:rgba(10,15,25,.55)}
+dialog h2{font-size:16px;margin:0 0 10px}
+textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font:inherit;color:inherit;resize:vertical}
 </style>
 </head>
 <body>
 <header>
   <h1>Job Agent</h1>
   <span class="sp"></span>
-  <label class="switch" style="margin:0"><input type="checkbox" id="dry" checked> Preview only when auto-applying (nothing is sent)</label>
+  <label class="switch" style="margin:0"><input type="checkbox" id="dry"> Preview only (auto-apply and email: nothing is sent)</label>
 </header>
 <div class="layout">
 <aside>
@@ -112,11 +120,25 @@ details summary{cursor:pointer;font-weight:600;font-size:15px}
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="jobs" aria-selected="true">Jobs</button>
     <button role="tab" data-tab="applied" aria-selected="false">Applied</button>
+    <button role="tab" data-tab="rejected" aria-selected="false">Rejected</button>
     <button role="tab" data-tab="history" aria-selected="false">History</button>
   </div>
   <div id="view"></div>
 </main>
 </div>
+<dialog id="emailDlg">
+  <h2 id="eTitle">Email HR</h2>
+  <div class="bar" style="margin-bottom:6px">
+    <input type="text" id="eCountry" aria-label="Country" placeholder="Country" style="width:130px">
+    <button class="btn small" id="eGoogle" type="button">Google: company HR mail</button>
+  </div>
+  <div class="chips" id="eContacts"></div>
+  <label for="eTo">To (HR email address)</label><input type="text" id="eTo" placeholder="hr@company.com">
+  <label for="eSub">Subject</label><input type="text" id="eSub">
+  <label for="eBody">Message (your resume is attached automatically)</label><textarea id="eBody" rows="11"></textarea>
+  <p class="muted" id="eNote"></p>
+  <div class="bar" style="margin:0"><span class="sp"></span><button class="btn" id="eCancel" type="button">Cancel</button><button class="btn primary" id="eSend" type="button">Send email</button></div>
+</dialog>
 <div id="toast" role="status"></div>
 <script>
 const $ = s => document.querySelector(s);
@@ -138,9 +160,9 @@ function ago(iso) {
   const d = (Date.now() - new Date(iso)) / 864e5;
   return isNaN(d) ? "Date unknown" : d < 1 ? "Today" : d < 2 ? "Yesterday" : Math.floor(d) + " days ago";
 }
-const EVENTS = {found: "Found", manual_applied: "Marked applied by hand", manual_unmarked: "Unmarked", auto_submitted: "Auto-applied",
+const EVENTS = {emailed: "Emailed HR", rejected: "Rejected", restored: "Restored from Rejected", found: "Found", manual_applied: "Marked applied by hand", manual_unmarked: "Unmarked", auto_submitted: "Auto-applied",
   auto_needs_review: "Auto-applied, needs a check", auto_manual_required: "Needs manual apply", auto_dry_run: "Preview (dry run)", auto_error: "Auto-apply failed"};
-const STATUS = {submitted: "Submitted", manual_applied: "Applied by hand", needs_review: "Needs a check", manual_required: "Apply by hand", dry_run: "Preview only", error: "Failed"};
+const STATUS = {emailed: "Emailed HR", rejected: "Rejected", submitted: "Submitted", manual_applied: "Applied by hand", needs_review: "Needs a check", manual_required: "Apply by hand", dry_run: "Preview only", error: "Failed"};
 
 /* ---------- resumes ---------- */
 async function loadResumes() {
@@ -192,7 +214,7 @@ $("#searchBtn").onclick = async () => {
 function setTabs() { document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === state.tab)); }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; setTabs(); render(); });
 async function loadJobs() { state.jobs = state.rid ? await api(`/jobs?resume_id=${state.rid}`) : []; state.sel = new Set([...state.sel].filter(id => state.jobs.some(j => j.id === id))); render(); }
-function render() { ({jobs: viewJobs, applied: viewApplied, history: viewHistory})[state.tab](); }
+function render() { ({jobs: viewJobs, applied: viewApplied, rejected: viewRejected, history: viewHistory})[state.tab](); }
 
 function portalButtons() {
   if (!state.portals) return "";
@@ -213,6 +235,7 @@ async function viewJobs() {
       <span class="muted">${list.length} jobs</span>
       <button class="btn small" id="bulkManual" ${n ? "" : "disabled"}>Mark ${n || ""} as applied</button>
       <button class="btn small primary" id="bulkAuto" ${n ? "" : "disabled"}>Auto-apply ${n || ""}</button>
+      <button class="btn small" id="bulkReject" ${n ? "" : "disabled"}>Reject ${n || ""}</button>
     </div>
     ${applyResultHtml()}
     ${list.length ? list.map(jobRow).join("") : `<div class="empty">No jobs to show. Run a search, or change the filters.<br>Jobs you have applied to are in the Applied tab.</div>`}`;
@@ -220,9 +243,12 @@ async function viewJobs() {
   $("#srcF").onchange = e => { state.srcFilter = e.target.value; viewJobs(); };
   $("#bulkManual").onclick = () => markManual([...state.sel]);
   $("#bulkAuto").onclick = () => autoApply([...state.sel]);
+  $("#bulkReject").onclick = () => rejectJobs([...state.sel]);
   document.querySelectorAll("[data-sel]").forEach(c => c.onchange = () => { c.checked ? state.sel.add(c.dataset.sel) : state.sel.delete(c.dataset.sel); viewJobs(); });
   document.querySelectorAll("[data-manual]").forEach(b => b.onclick = () => markManual([b.dataset.manual]));
   document.querySelectorAll("[data-auto]").forEach(b => b.onclick = () => autoApply([b.dataset.auto]));
+  document.querySelectorAll("[data-email]").forEach(b => b.onclick = () => openEmail(b.dataset.email));
+  document.querySelectorAll("[data-reject]").forEach(b => b.onclick = () => rejectJobs([b.dataset.reject]));
 }
 function jobRow(j) {
   const s = Math.round(j.score || 0);
@@ -233,7 +259,9 @@ function jobRow(j) {
       <span class="badge">${esc(j.source)}</span><span class="score" title="Match with your resume"><i><b style="width:${s}%"></b></i>${s}</span></div></div>
     <div class="acts"><a class="btn small" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(j.url))}">Open job</a>
       <button class="btn small" data-manual="${esc(j.id)}">I applied</button>
-      <button class="btn small primary" data-auto="${esc(j.id)}">Auto-apply</button></div></div>`;
+      <button class="btn small primary" data-auto="${esc(j.id)}">Auto-apply</button>
+      <button class="btn small" data-email="${esc(j.id)}">Email HR</button>
+      <button class="btn small" data-reject="${esc(j.id)}">Reject</button></div></div>`;
 }
 function applyResultHtml() {
   const r = state.lastApply; if (!r) return "";
@@ -292,6 +320,69 @@ async function viewHistory() {
     <td>${h.url ? `<a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(h.url))}">${esc(h.title || h.job_id)}</a>` : esc(h.title || h.job_id)}<div class="muted">${esc(h.company || "")} ${h.source ? "· " + esc(h.source) : ""}</div></td></tr>`).join("")}</tbody></table>`
     : `<div class="empty">No activity yet. Every search result, application and manual mark is recorded here.</div>`;
 }
+
+/* ---------- reject ---------- */
+async function rejectJobs(ids) {
+  if (!ids.length) return;
+  try { await post("/jobs/reject", {resume_id: state.rid, job_ids: ids}); ids.forEach(i => state.sel.delete(i)); toast(`Rejected ${ids.length}. Find them in the Rejected tab.`); await loadJobs(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function viewRejected() {
+  if (!state.rid) { $("#view").innerHTML = `<div class="empty">Upload a resume to start.</div>`; return; }
+  $("#view").innerHTML = `<p class="muted">Loading…</p>`;
+  const rows = await api(`/applications?resume_id=${state.rid}&status=rejected`);
+  $("#view").innerHTML = rows.length ? `<table><thead><tr><th>Job</th><th>Rejected on</th><th></th></tr></thead><tbody>${rows.map(a => `<tr>
+    <td><a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(a.url))}">${esc(a.title)}</a><div class="muted">${esc(a.company || "")} · ${esc(a.source)}</div></td>
+    <td class="muted">${esc((a.applied_at || "").slice(0, 10))}</td><td><button class="btn small" data-restore="${esc(a.job_id)}">Restore</button></td></tr>`).join("")}</tbody></table>`
+    : `<div class="empty">No rejected jobs. Reject jobs you are not interested in and they stop appearing in searches.</div>`;
+  document.querySelectorAll("[data-restore]").forEach(b => b.onclick = async () => {
+    try { await post("/jobs/restore", {resume_id: state.rid, job_id: b.dataset.restore}); toast("Restored."); await loadJobs(); viewRejected(); }
+    catch (e) { toast("Failed: " + e.message); }
+  });
+}
+
+/* ---------- email HR ---------- */
+let emailJob = null, emailContacts = [];
+const sendLabel = () => $("#eSend").textContent = $("#dry").checked ? "Preview (nothing is sent)" : "Send email";
+$("#dry").onchange = sendLabel;
+$("#eCancel").onclick = () => $("#emailDlg").close();
+$("#eCountry").value = localStorage.country || "India";
+$("#eGoogle").onclick = () => {
+  const j = state.jobs.find(x => x.id === emailJob); if (!j) return;
+  const country = $("#eCountry").value.trim(); localStorage.country = country;
+  const q = [j.company, country, "HR Mail"].filter(Boolean).join(" ");
+  window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener");
+};
+async function loadContacts() {
+  const d = await api("/contacts?" + new URLSearchParams({job_id: emailJob}));
+  emailContacts = d.contacts;
+  $("#eContacts").innerHTML = d.contacts.length ? `<span class="muted">Found in the job post:</span>` + d.contacts.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.email)}</button>`).join("") : "";
+  document.querySelectorAll("#eContacts [data-i]").forEach(b => b.onclick = () => $("#eTo").value = emailContacts[b.dataset.i].email);
+  if (!$("#eTo").value && d.contacts.length) $("#eTo").value = d.contacts[0].email;
+}
+async function openEmail(id) {
+  const j = state.jobs.find(x => x.id === id); if (!j) return;
+  emailJob = id; sendLabel();
+  $("#eTitle").textContent = `Email HR: ${j.title} at ${j.company || "this company"}`;
+  for (const k of ["#eTo", "#eSub", "#eBody"]) $(k).value = "";
+  $("#eContacts").innerHTML = ""; $("#eNote").textContent = "";
+  $("#emailDlg").showModal();
+  try {
+    const d = await api(`/email-draft?job_id=${encodeURIComponent(id)}&resume_id=${state.rid}`);
+    $("#eSub").value = d.subject; $("#eBody").value = d.body;
+    await loadContacts();
+  } catch (e) { toast("Failed: " + e.message); }
+}
+$("#eSend").onclick = async () => {
+  const dry = $("#dry").checked, to = $("#eTo").value.trim();
+  if (!to) return toast("Enter an email address.");
+  if (!dry && !confirm(`Send this email, with your resume attached, to ${to}?`)) return;
+  try {
+    await post("/email", {job_id: emailJob, resume_id: state.rid, to, subject: $("#eSub").value, body: $("#eBody").value, dry_run: dry});
+    if (dry) toast("Preview only: nothing was sent. Untick “Preview only” in the header to send.", 5000);
+    else { toast("Email sent."); $("#emailDlg").close(); await loadJobs(); }
+  } catch (e) { toast("Failed: " + e.message, 6000); }
+};
 
 loadResumes().then(loadJobs).catch(e => toast("Could not reach the API: " + e.message));
 </script>

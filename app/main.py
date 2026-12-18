@@ -1,11 +1,11 @@
-import os, json, shutil, hashlib
+import os, re, json, shutil, hashlib
 from typing import Optional
 from dotenv import load_dotenv
 from fastapi.responses import FileResponse
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 load_dotenv()
-from . import db, resume as rp, matcher, applier, portals
+from . import db, resume as rp, matcher, applier, portals, emails, mailer
 from .sources import search_all
 
 app = FastAPI(title="Job Agent API")
@@ -54,18 +54,23 @@ async def search(req: SearchReq):
     r = _resume(req.resume_id)
     query = req.query or (r["profile"]["titles"] or ["software engineer"])[0]
     jobs, errors = await search_all(query, req.location, req.days_old, req.min_salary, req.sources, req.limit)
-    applied, kept, hidden = db.applied_ids(req.resume_id), [], 0
+    applied, kept, hidden = db.hidden(), [], 0
     for j in jobs:
         j["score"] = matcher.score(r["profile"], j)
         if j["score"] < req.min_score: continue
-        if j["id"] in applied and not req.include_applied:
+        if db.is_hidden(j, applied) and not req.include_applied:
             hidden += 1; continue
         is_new = not db.rows("SELECT 1 FROM jobs WHERE id=?", (j["id"],))
         with db.conn() as c:
-            c.execute("""INSERT OR REPLACE INTO jobs VALUES(:id,:source,:title,:company,:location,:salary_min,
-                      :salary_max,:url,:posted,:description,:score,:rid)""", {**j, "rid": req.resume_id})
+            c.execute("""INSERT INTO jobs(id,source,title,company,location,salary_min,salary_max,url,posted,description,score,resume_id,company_domain)
+                      VALUES(:id,:source,:title,:company,:location,:salary_min,:salary_max,:url,:posted,:description,:score,:rid,:company_domain)
+                      ON CONFLICT(id) DO UPDATE SET source=excluded.source,title=excluded.title,company=excluded.company,
+                      location=excluded.location,salary_min=excluded.salary_min,salary_max=excluded.salary_max,url=excluded.url,
+                      posted=excluded.posted,description=excluded.description,score=excluded.score,resume_id=excluded.resume_id,
+                      company_domain=COALESCE(excluded.company_domain,jobs.company_domain)""",
+                      {"company_domain": None, **j, "rid": req.resume_id})
         if is_new: db.log(j["id"], req.resume_id, "found", f"{j['source']} score={j['score']}")
-        j["already_applied"] = j["id"] in applied
+        j["already_applied"] = db.is_hidden(j, applied)
         j.pop("description", None); kept.append(j)
     return {"query": query, "count": len(kept), "hidden_already_applied": hidden, "errors": errors,
             "portal_links": portals.links(query, req.location, req.days_old),
@@ -83,8 +88,8 @@ def list_jobs(resume_id: int, min_score: float = 0, source: Optional[str] = None
     args = [resume_id, min_score]
     if source: sql += " AND source=?"; args.append(source)
     out = db.rows(sql + " ORDER BY score DESC", tuple(args))
-    applied = db.applied_ids(resume_id)
-    return [j for j in out if include_applied or j["id"] not in applied]
+    applied = db.hidden()
+    return [j for j in out if include_applied or not db.is_hidden(j, applied)]
 
 class ApplyReq(BaseModel):
     resume_id: int
@@ -99,9 +104,9 @@ async def apply(req: ApplyReq):
         jobs = [j for i in req.job_ids for j in db.rows("SELECT * FROM jobs WHERE id=?", (i,))]
     else:
         jobs = db.rows("SELECT * FROM jobs WHERE resume_id=? AND score>=?", (req.resume_id, req.min_score))
-    applied, results = db.applied_ids(req.resume_id), []
+    applied, results = db.hidden(), []
     for j in jobs:
-        if j["id"] in applied: continue  # never double-apply (auto or manual)
+        if db.is_hidden(j, applied): continue  # never double-apply (auto or manual)
         prev = db.rows("SELECT status FROM applications WHERE job_id=? AND resume_id=?", (j["id"], req.resume_id))
         status, detail = await applier.apply(j, r, req.dry_run)
         db.set_application(j["id"], req.resume_id, status, detail, "auto")
@@ -159,6 +164,7 @@ def applications(resume_id: Optional[int] = None, status: Optional[str] = None, 
     args = []
     for col, v in (("a.resume_id", resume_id), ("a.status", status), ("a.method", method)):
         if v is not None: sql += f" AND {col}=?"; args.append(v)
+    if status is None: sql += " AND a.status!='rejected'"   # rejected jobs have their own tab
     return db.rows(sql + " ORDER BY a.applied_at DESC", tuple(args))
 
 @app.get("/history")
@@ -171,3 +177,95 @@ def history(resume_id: Optional[int] = None, job_id: Optional[str] = None,
     for col, v in (("h.resume_id", resume_id), ("h.job_id", job_id), ("h.event", event)):
         if v is not None: sql += f" AND {col}=?"; args.append(v)
     return db.rows(sql + " ORDER BY h.id DESC LIMIT ?", (*args, limit))
+
+
+# ---------------- HR contacts + email ----------------
+def _job(job_id):
+    j = db.rows("SELECT * FROM jobs WHERE id=?", (job_id,))
+    if not j: raise HTTPException(404, "job not found")
+    return j[0]
+
+@app.get("/contacts")
+def job_contacts(job_id: str):
+    """Emails written in the job post itself (suggestions only; you type the address you want to use)."""
+    job = _job(job_id)
+    return {"company": job["company"], "contacts": emails.from_text(job["description"])}
+
+@app.get("/email-draft")
+def email_draft(job_id: str, resume_id: int):
+    r, job = _resume(resume_id), _job(job_id)
+    skills = ", ".join(r["profile"]["skills"][:6])
+    lines = [f"Hello,", "",
+             f"I am writing to express my strong interest in the {job['title']} position at {job['company'] or 'your company'}" + ". With my background in data analysis, problem-solving, and leverage of data-driven insights, I am eager to contribute to your team's success.", ""]
+    lines += [f"I have attached my resume for your review, which details my technical skills, experience, and relevant projects. I would welcome the opportunity to discuss how my qualifications align with the needs of {job['company'] or 'your company'}.", "",
+              "Thank you for your time and consideration. I look forward to hearing from you.", "", "Best regards,", r["name"]]
+    contact = " | ".join(x for x in [r["email"], r["phone"]] if x)
+    if contact: lines.append(contact)
+    return {"subject": f"Application for {job['title']} Position", "body": "\n".join(lines)}
+
+EMAIL_OK = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
+
+class EmailReq(BaseModel):
+    job_id: str
+    resume_id: int
+    to: str
+    subject: str
+    body: str
+    dry_run: bool = True
+    force: bool = False   # send even if this job was already emailed
+
+@app.post("/email")
+def send_email(req: EmailReq):
+    """Email one HR contact with the resume attached. One recipient per call, daily cap in EMAIL_DAILY_LIMIT."""
+    r, job = _resume(req.resume_id), _job(req.job_id)
+    to = req.to.strip()
+    if not EMAIL_OK.fullmatch(to): raise HTTPException(422, "Enter one valid email address.")
+    if "\n" in req.subject or "\r" in req.subject: raise HTTPException(422, "Subject must be one line.")
+    prev = db.rows("SELECT status FROM applications WHERE job_id=? AND resume_id=?", (req.job_id, req.resume_id))
+    if prev and prev[0]["status"] == "emailed" and not req.force:
+        raise HTTPException(409, "You already emailed HR for this job.")
+    if req.dry_run:
+        return {"sent": False, "preview": {"to": to, "subject": req.subject, "attachment": os.path.basename(r["path"])}}
+    limit = int(os.getenv("EMAIL_DAILY_LIMIT", "20"))
+    today = db.rows("SELECT COUNT(*) n FROM history WHERE event='emailed' AND date(at)=date('now')")[0]["n"]
+    if today >= limit: raise HTTPException(429, f"Daily email limit of {limit} reached. Change EMAIL_DAILY_LIMIT in .env if needed.")
+    ext = os.path.splitext(r["path"])[1]
+    try:
+        mailer.send(to, req.subject, req.body, r["path"], f"{r['name'].replace(' ', '_')}_Resume{ext}", r["name"], r["email"])
+    except mailer.NotConfigured as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Email failed: {e}")
+    db.set_application(req.job_id, req.resume_id, "emailed", f"to {to}", "email")
+    db.log(req.job_id, req.resume_id, "emailed", to)
+    return {"sent": True, "to": to}
+
+# ---------------- reject ----------------
+class RejectReq(BaseModel):
+    resume_id: int
+    job_ids: list[str]
+    reason: Optional[str] = None
+
+@app.post("/jobs/reject")
+def reject(req: RejectReq):
+    """Not interested: hide these jobs from search and lists. Reversible from the Rejected tab."""
+    _resume(req.resume_id)
+    done = []
+    for i in req.job_ids:
+        if not db.rows("SELECT 1 FROM jobs WHERE id=?", (i,)): continue
+        db.set_application(i, req.resume_id, "rejected", req.reason or "", "reject")
+        db.log(i, req.resume_id, "rejected", req.reason or ""); done.append(i)
+    return {"rejected": done}
+
+class RestoreReq(BaseModel):
+    resume_id: int
+    job_id: str
+
+@app.post("/jobs/restore")
+def restore(req: RestoreReq):
+    with db.conn() as c:
+        n = c.execute("DELETE FROM applications WHERE job_id=? AND resume_id=? AND status='rejected'",
+                      (req.job_id, req.resume_id)).rowcount
+    if not n: raise HTTPException(404, "job is not rejected")
+    db.log(req.job_id, req.resume_id, "restored")
+    return {"restored": req.job_id}
